@@ -1359,10 +1359,29 @@ def _init_automod_strikes(conn):
     """)
 
 
+# Everyone's strikes were cleared at this moment (Eric, Nov 28 2026). Older rows
+# stay in the table for history but no longer count.
+STRIKES_RESET_AT = "2026-11-28T21:36:44"
+
+
+def _strikes_since(conn, days: float) -> str:
+    """Strikes count from the latest of: `days` ago, the reset above, and the
+    newest game-day channel opening (every game starts with a clean slate)."""
+    since = [(datetime.utcnow() - timedelta(days=days)).isoformat(), STRIKES_RESET_AT]
+    try:
+        opened = conn.execute("SELECT MAX(opened_at) FROM gameday_games").fetchone()[0]
+    except sqlite3.OperationalError:   # table not created yet
+        opened = None
+    if opened:
+        # Same naive-UTC shape as automod_strikes.at, so text comparison is safe.
+        since.append(datetime.fromisoformat(opened.replace("Z", "+00:00")).replace(tzinfo=None).isoformat())
+    return max(since)
+
+
 def count_strikes(user_id: str, days: float) -> int:
-    since = (datetime.utcnow() - timedelta(days=days)).isoformat()
     with sqlite3.connect(DB_PATH) as conn:
         _init_automod_strikes(conn)
+        since = _strikes_since(conn, days)
         return conn.execute(
             "SELECT COUNT(*) FROM automod_strikes WHERE user_id = ? AND at >= ? AND voided_at IS NULL",
             (user_id, since)).fetchone()[0]
@@ -1370,9 +1389,9 @@ def count_strikes(user_id: str, days: float) -> int:
 
 def count_strikes_of(user_id: str, days: float, minutes: int) -> int:
     """Active (non-voided) strikes of exactly this length in the window."""
-    since = (datetime.utcnow() - timedelta(days=days)).isoformat()
     with sqlite3.connect(DB_PATH) as conn:
         _init_automod_strikes(conn)
+        since = _strikes_since(conn, days)
         return conn.execute(
             "SELECT COUNT(*) FROM automod_strikes WHERE user_id = ? AND at >= ? AND voided_at IS NULL AND minutes = ?",
             (user_id, since, minutes)).fetchone()[0]

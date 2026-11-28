@@ -1272,7 +1272,7 @@ GAMEDAY_CHANNEL_IDS: set[int] = set()   # open game-day channels (kept with auto
 # Automatic timeouts in game-day channels climb this ladder (minutes), one step
 # per strike in the last GAMEDAY_STRIKE_WINDOW_DAYS; the last step repeats.
 GAMEDAY_TIMEOUT_LADDER = [int(x) for x in os.getenv("GAMEDAY_TIMEOUT_LADDER", "1,5,5,15,15,15,30,60").split(",") if x.strip().isdigit()] or [1]
-GAMEDAY_STRIKE_WINDOW_DAYS = float(os.getenv("GAMEDAY_STRIKE_WINDOW_DAYS", "30"))
+GAMEDAY_STRIKE_WINDOW_DAYS = float(os.getenv("GAMEDAY_STRIKE_WINDOW_DAYS", "7"))
 # Vent server (Eric, Nov 21 2026): repeat offenders get pointed at an UNMODERATED server to let off steam.
 # DM with their 2nd 5-min timeout; public @mention in the same channel on any timeout >= VENT_PUBLIC_MIN.
 # Empty VENT_SERVER_INVITE = off (the card notes what it would have done).
