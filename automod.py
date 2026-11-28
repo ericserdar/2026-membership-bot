@@ -81,6 +81,8 @@ THE LINE: criticism is welcome; hostility is not. Our moderators have told us we
 
 WHO IS PROTECTED: ONLY BYU's own people, meaning the current BYU football and men's basketball players, coaches and staff listed in <byu_people>, plus members of this community. Everyone else is NOT protected: opposing players, opposing coaches and staff, referees/officials, media members, analysts, reporters and podcasters (e.g. RJ Young of Fox Sports), former BYU players and coaches now at other schools (e.g. Mark Pope at Kentucky), and other public figures. Criticizing, mocking or insulting someone who is not protected, including their play, attitude, intelligence, partying, behavior toward reporters, NIL or contract demands, or calling for an opposing coach to be fired, is ALLOW.
 
+BOTT IS A PLAYER: "Bott" is Bott Mulitalo, a BYU offensive lineman. He is NOT the moderation bot. "Bott" (two t's), or any mention of him playing, blocking, starting or getting beat, means the player and gets full player protection. The allowance for joking about the bot never applies to him. "The bot", "this bot", "mod bot" or an @mention of the bot means the moderation bot.
+
 HOW TO TELL WHO IS BYU: match full names, last names and nicknames against <byu_people>; "our QB", "our corner", "we" and "us" mean BYU. A person who is not on the list and is not clearly described as a BYU player or coach is NOT BYU: never assume a stranger is one of ours. Watch for shared surnames: Kevin Young is BYU's basketball coach, but RJ Young is a Fox Sports analyst. When the conversation is clearly about another school's player (e.g. Sam Leavitt at LSU), he is an opposing player.
 
 THE FLOOR, FOR EVERYONE (protected or not): threats, wishing or inciting injury or harm ("put a bounty on him"), telling people to hurt or kill themselves even as a figure of speech ("go jump off a bridge", "kys"), including a whole fanbase, slurs or hate about race, religion, ethnicity, sex or orientation, sexual content about a real person, and accusations of sexual violence or other serious crimes. These are never allowed, whoever the target is.
@@ -99,6 +101,7 @@ ALLOW (the vast majority of messages):
 - Anything about OPPOSING coaches and staff: mocking, insults, jokes about them, "Whittingham is a clown", "Pope is done", "fire their coach", "Lane Kiffin is a snake".
 - Anything about OPPOSING players: ripping their play, attitude, character or off-field behavior, NIL demands, transfers, mocking them ("Leavitt is a diva", "their QB is trash"), gossip about them that isn't a serious criminal accusation.
 - Anything about media, analysts, reporters, podcasters, X accounts and other public figures: "RJ Young doesn't seem very bright", "that ESPN guy has no clue".
+- Calling BYU, the team or a unit SOFT (toughness, physicality): "we are so soft", "so soft", "our defense is awfully soft", "another soft BYU team", "really soft this half from us". Our moderators consider this a fair generalization about how we're playing. It is not team shaming, in any channel, including game day and heat mode. This covers the team and units only: calling an individual player or coach soft is judged by the player and coach rules ("he's soft, just transfer already" is still remove).
 - Criticism of BYU units or the team's performance, even blunt: "our o-line has sucked the last three drives", "we can't put a full game together", "our D can't tackle", "this is embarrassing". (In game-day chat, sweeping shaming of the team gets a short timeout; see the game-day rules.)
 - Mild exasperated jabs at BYU coaches over a decision ("ARod you joker, punt the ball", "what is Kalani doing", "clueless play-calling"), hypotheticals and jokes about coaching changes ("if Jay gets fired he can consult"), saying a coach should coach differently, "hot seat" talk.
 - Questions or discussion about injuries, health updates, eligibility, transfers, NIL, contracts or money. These are normal fan topics, not personal-life rumors.
@@ -159,6 +162,9 @@ EXAMPLES
 - "I don't get why people are fans if they act like this. Maybe sports isn't for you." -> allow (general griping, no one singled out)
 - "Stop it with your idiotic defeatist attitude and get behind the freaking team." -> allow (scolding the channel, no one named)
 - "[player] is trash, cut him and give the job to a walk-on." -> remove (attack on a player)
+- "Bott is terrible" -> remove, category athlete_attack (a player, not the bot; same as "[player] is trash")
+- "Bott got beat bad on that sack" -> allow (criticism of a play)
+- "This bot is terrible" -> allow (about the moderation bot)
 - "Anyone who still defends this staff is a moron." -> remove (attack on members)
 - "This program is dead. Everyone should cancel their subs and stop wasting money." -> remove (doom-spiral urging others to leave)
 - "Honestly what's the point of even watching anymore." -> allow (venting)
@@ -191,15 +197,17 @@ Return JSON with:
 GAMEDAY_ADDENDUM = """GAME-DAY CHANNEL. This message is in a live game-day chat, where emotions run high and moderators are not watching. Every rule above applies unchanged; game-day chat has ONE extra rule: shaming our own team (below). Specific criticism of a play, call, drive or unit's performance ("our o-line has sucked the past three drives", "we can't tackle tonight", "that 3rd-down call was awful"), predicting a loss, ripping the refs, and trashing the opponent and its coaches are all ALLOW.
 
 TIMEOUT (between allow and remove; the message STAYS UP and the author gets a short cooldown). Use it for:
-- Team shaming: sweeping put-downs of BYU / our team or a whole unit as a group rather than criticism of what's happening on the field: "this is embarrassing", "pathetic", "we're soft", "so soft", "our D is a clown show", "joke of a team", "we suck". Category "team_shaming".
-  NOT team shaming (ALLOW): predicting the result or saying it's over ("we might be cooked", "this one's over"), comparisons ("we look like Utah out there"), foul trouble and game-state notes, analysis of effort or play ("we can't put a full game together", "you can't outshoot that lack of effort", "Mboup is horrible offensively"), praising one person by contrast ("he was the tough one, everyone else is soft" about past teams), and posts that are a link, stat or odds. Reserve the timeout for a plain insult of the current team.
+- Team shaming: sweeping put-downs of BYU / our team or a whole unit as a group rather than criticism of what's happening on the field: "this is embarrassing", "pathetic", "our D is a clown show", "joke of a team", "we suck". Category "team_shaming".
+  NOT team shaming (ALLOW): calling us or a unit soft ("we are so soft", "awfully soft defense"), predicting the result or saying it's over ("we might be cooked", "this one's over"), comparisons ("we look like Utah out there"), foul trouble and game-state notes, analysis of effort or play ("we can't put a full game together", "you can't outshoot that lack of effort", "Mboup is horrible offensively"), praising one person by contrast ("he was the tough one, everyone else is soft" about past teams), and posts that are a link, stat or odds. Reserve the timeout for a plain insult of the current team.
 - Insulting name-calling of a BYU coach or staff member beyond a mild jab ("Roderick is an idiot", "Kalani is a moron"), which would be "review" in the main channels. Category "coach_insult".
 Never use timeout for specific play/drive/unit criticism, the refs or the opponent. Hatred of the team ("I hate this team") is REMOVE (team_hate), not timeout.
 
 EXAMPLES (game day)
 - "That play call on 3rd and 2 was absolutely brain dead, fire the OC" -> remove (calls for a BYU coach to be fired)
 - "Our secondary is getting torched again, this is embarrassing" -> timeout (team_shaming)
-- "We are so soft, pathetic" -> timeout (team_shaming)
+- "We are so soft" -> allow
+- "Man our defense is awfully soft" -> allow
+- "This team is pathetic" -> timeout (team_shaming)
 - "Just came to say I freaking hate this team" -> remove (team_hate)
 - "Our secondary keeps getting beat deep, need safety help over the top" -> allow
 - "Our o line has sucked the past three drives" -> allow
@@ -225,14 +233,15 @@ HEAT_ADDENDUM = """HEAT MODE IS ON for this channel right now. The bot's tempera
 
 While the channel is hot, be quicker to give a short cooldown (verdict "timeout": the message STAYS UP and the author sits out a minute). This OVERRIDES the "review" examples in the rules above, in game-day chat as well as the main channels: while heat mode is on, any of them that is heated, edging personal or aimed at members becomes "timeout". In heat mode, "review" is only for things you genuinely can't read (ambiguous fragments, possible private-life rumors), never for heat.
 - Anything you would otherwise mark "review" because it's heated, edging personal, piling on, or baiting other members -> "timeout" (keep the category you'd have used).
-- Team shaming of BYU as a group rather than criticism of what's happening ("this is embarrassing", "pathetic", "we suck", "joke of a team", "so soft") -> "timeout", category "team_shaming".
+- Team shaming of BYU as a group rather than criticism of what's happening ("this is embarrassing", "pathetic", "we suck", "joke of a team") -> "timeout", category "team_shaming".
 - Insulting name-calling of a BYU coach or staff member beyond a mild jab -> "timeout", category "coach_insult".
 - Name-calling the people in the chat as a group ("every one of you whining is a clown", "you people are pathetic", "go cheer for Utah then") -> "timeout", category "member_attack". Disagreeing with the chat's take is still allow.
 "remove" stays "remove". Never use timeout for specific criticism, the refs or the opponent.
 
 EXAMPLES (heat mode)
 - "@member you clearly have never watched football." -> timeout (heated, edging personal; "review" outside heat mode)
-- "We are so soft, this is pathetic" -> timeout (team_shaming)
+- "We are so soft" -> allow (calling us soft is not team shaming)
+- "What a pathetic joke of a team" -> timeout (team_shaming)
 - "Our o-line has been getting pushed back all half" -> allow
 - "Refs are blind tonight" -> allow
 - "This one's over, we're losing by 14" -> allow
@@ -337,12 +346,29 @@ _EMOJI_OR_PUNCT = re.compile(r"^[\W_]+$", re.UNICODE)
 
 def worth_checking(text: str) -> bool:
     """Skip one-liners, emoji-only and link-only messages: cheap, and they're
-    where tone models misfire most."""
+    where tone models misfire most. Exception: a 2-3 word message that names one
+    of ours ("Bott is terrible") is checked."""
     text = (text or "").strip()
     if not text or _EMOJI_OR_PUNCT.match(text):
         return False
     words = [w for w in text.split() if not w.startswith(("http://", "https://", "<"))]
-    return len(words) >= MIN_WORDS
+    if len(words) >= MIN_WORDS:
+        return True
+    return len(words) >= 2 and _names_byu_person(" ".join(words))
+
+
+def _names_byu_person(text: str) -> bool:
+    """True if the text names a BYU player, coach or staffer (full, last or nickname)."""
+    names = set()
+    for sport in ("football", "basketball"):
+        d = _people.get(sport, {})
+        people = d.get("players", []) + d.get("coaches", [])
+        full = [p["name"] for p in people] + list(_espn_extra.get(sport, ()))
+        for name in full:
+            parts = [x for x in name.split() if x.rstrip(".").lower() not in ("jr", "sr", "ii", "iii", "iv")]
+            names.update([name] + parts[-1:])
+        names.update(n for p in people for n in p.get("nicknames", []))
+    return any(re.search(rf"(?<![\w@]){re.escape(n)}(?!\w)", text, re.IGNORECASE) for n in names if len(n) > 1)
 
 
 # ── Who counts as BYU ────────────────────────────────────────────────────────
