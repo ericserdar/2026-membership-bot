@@ -1361,7 +1361,7 @@ def _init_automod_strikes(conn):
 
 # Everyone's strikes were cleared at this moment (Eric, Nov 28 2026). Older rows
 # stay in the table for history but no longer count.
-STRIKES_RESET_AT = "2026-11-28T21:36:44"
+STRIKES_RESET_AT = "2026-11-28T21:40:36"
 
 
 def _strikes_since(conn, days: float) -> str:
