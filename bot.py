@@ -3197,10 +3197,25 @@ def _mins_label(m: int) -> str:
     return f"{m} min" if m < 60 else f"{m // 60} hr" if m % 60 == 0 else f"{m} min"
 
 
-async def _gameday_strike(member, flag_id: int, reason: str, min_step: int = 0) -> tuple[int | None, int, str | None]:
+BASKETBALL_CHANNEL_IDS = {1050104741692178432}   # #🏀-byubasketball
+
+
+def _strike_sport(channel) -> str:
+    """Which ladder a strike in this channel counts on. Threads follow their parent;
+    anything that isn't basketball (rivalry, college football) counts as football."""
+    for cid in (getattr(channel, "id", None), getattr(channel, "parent_id", None)):
+        if cid is None:
+            continue
+        sport = "basketball" if cid in BASKETBALL_CHANNEL_IDS else db.gameday_sport_of(cid)
+        if sport:
+            return sport
+    return "football"
+
+
+async def _gameday_strike(member, flag_id: int, reason: str, sport: str, min_step: int = 0) -> tuple[int | None, int, str | None]:
     """Next step on the timeout ladder. Returns (minutes or None if it failed, strike number, problem).
     min_step skips the bottom of the ladder (a firing call starts at step 1 = 5 min)."""
-    prior = db.count_strikes(str(member.id), GAMEDAY_STRIKE_WINDOW_DAYS)
+    prior = db.count_strikes(str(member.id), GAMEDAY_STRIKE_WINDOW_DAYS, sport)
     minutes = GAMEDAY_TIMEOUT_LADDER[min(max(prior, min_step), len(GAMEDAY_TIMEOUT_LADDER) - 1)]
     if not isinstance(member, discord.Member):
         return None, prior + 1, "author isn't a server member anymore"
@@ -3210,7 +3225,7 @@ async def _gameday_strike(member, flag_id: int, reason: str, min_step: int = 0) 
         return None, prior + 1, "couldn't time them out (their role is above the bot's, or Timeout Members is missing)"
     except discord.HTTPException as e:
         return None, prior + 1, f"timeout failed: {e}"
-    db.add_strike(str(member.id), flag_id, minutes)
+    db.add_strike(str(member.id), flag_id, minutes, sport)
     db.log_automod_action(flag_id, "auto_timeout", str(bot.user.id), "AutoMod (game day)", f"{minutes} min, strike {prior + 1}")
     return minutes, prior + 1, None
 
@@ -3218,7 +3233,7 @@ async def _gameday_strike(member, flag_id: int, reason: str, min_step: int = 0) 
 async def _vent_nudge(message: discord.Message, minutes: int) -> str | None:
     """After a ladder timeout: DM on the Nth 5-min timeout, public @mention on long ones. Returns a card note."""
     author = message.author
-    if minutes == 5 and db.count_strikes_of(str(author.id), GAMEDAY_STRIKE_WINDOW_DAYS, 5) == VENT_DM_AFTER_5MIN:
+    if minutes == 5 and db.count_strikes_of(str(author.id), GAMEDAY_STRIKE_WINDOW_DAYS, 5, _strike_sport(message.channel)) == VENT_DM_AFTER_5MIN:
         if not VENT_SERVER_INVITE:
             return f"Would DM the vent-server invite (2nd 5-min timeout), but VENT_SERVER_INVITE isn't set."
         sent = await _dm_member(author.id, VENT_DM.format(link=VENT_SERVER_INVITE), what="AutoMod vent-server DM", ignore_dry_run=True)
@@ -3331,10 +3346,11 @@ async def _automod_act(message: discord.Message, result: dict, edited_from: str 
     # An edit never adds a second strike for the same message.
     timeout_line = ""
     if edited_from is None and (firing or (gameday_live and (verdict == "timeout" or (verdict == "remove" and GAMEDAY_TIMEOUT_ON_REMOVE)))):
-        minutes, strike_no, problem = await _gameday_strike(message.author, flag_id, result.get("reason") or verdict,
+        sport = _strike_sport(channel)
+        minutes, strike_no, problem = await _gameday_strike(message.author, flag_id, result.get("reason") or verdict, sport,
                                                             min_step=1 if result.get("category") == "personnel_call" else 0)
         if minutes:
-            embed.add_field(name="⏱️ Auto timeout", value=f"**{_mins_label(minutes)}** (strike {strike_no} in "
+            embed.add_field(name="⏱️ Auto timeout", value=f"**{_mins_label(minutes)}** ({sport} strike {strike_no} in "
                             f"{GAMEDAY_STRIKE_WINDOW_DAYS:g} days). **Lift timeout** voids the strike.", inline=False)
             vent = await _vent_nudge(message, minutes)
             if vent:

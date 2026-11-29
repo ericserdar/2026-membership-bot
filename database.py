@@ -1357,6 +1357,17 @@ def _init_automod_strikes(conn):
             voided_at TEXT
         )
     """)
+    # Football and basketball keep separate ladders (Eric, Nov 29 2026). Rows from before the column are football.
+    if "sport" not in [r[1] for r in conn.execute("PRAGMA table_info(automod_strikes)")]:
+        conn.execute("ALTER TABLE automod_strikes ADD COLUMN sport TEXT NOT NULL DEFAULT 'football'")
+
+
+def gameday_sport_of(channel_id) -> str | None:
+    """'football' / 'basketball' if this is a game-day channel the bot opened, else None."""
+    with sqlite3.connect(DB_PATH) as conn:
+        _init_gameday_games(conn)
+        row = conn.execute("SELECT sport FROM gameday_games WHERE channel_id = ?", (str(channel_id),)).fetchone()
+    return row[0] if row else None
 
 
 # Everyone's strikes were cleared at this moment (Eric, Nov 28 2026). Older rows
@@ -1364,12 +1375,12 @@ def _init_automod_strikes(conn):
 STRIKES_RESET_AT = "2026-11-28T21:40:36"
 
 
-def _strikes_since(conn, days: float) -> str:
+def _strikes_since(conn, days: float, sport: str) -> str:
     """Strikes count from the latest of: `days` ago, the reset above, and the
-    newest game-day channel opening (every game starts with a clean slate)."""
+    newest game-day channel opening for this sport (every game starts with a clean slate)."""
     since = [(datetime.utcnow() - timedelta(days=days)).isoformat(), STRIKES_RESET_AT]
     try:
-        opened = conn.execute("SELECT MAX(opened_at) FROM gameday_games").fetchone()[0]
+        opened = conn.execute("SELECT MAX(opened_at) FROM gameday_games WHERE sport = ?", (sport,)).fetchone()[0]
     except sqlite3.OperationalError:   # table not created yet
         opened = None
     if opened:
@@ -1378,30 +1389,30 @@ def _strikes_since(conn, days: float) -> str:
     return max(since)
 
 
-def count_strikes(user_id: str, days: float) -> int:
+def count_strikes(user_id: str, days: float, sport: str) -> int:
     with sqlite3.connect(DB_PATH) as conn:
         _init_automod_strikes(conn)
-        since = _strikes_since(conn, days)
+        since = _strikes_since(conn, days, sport)
         return conn.execute(
-            "SELECT COUNT(*) FROM automod_strikes WHERE user_id = ? AND at >= ? AND voided_at IS NULL",
-            (user_id, since)).fetchone()[0]
+            "SELECT COUNT(*) FROM automod_strikes WHERE user_id = ? AND at >= ? AND voided_at IS NULL AND sport = ?",
+            (user_id, since, sport)).fetchone()[0]
 
 
-def count_strikes_of(user_id: str, days: float, minutes: int) -> int:
+def count_strikes_of(user_id: str, days: float, minutes: int, sport: str) -> int:
     """Active (non-voided) strikes of exactly this length in the window."""
     with sqlite3.connect(DB_PATH) as conn:
         _init_automod_strikes(conn)
-        since = _strikes_since(conn, days)
+        since = _strikes_since(conn, days, sport)
         return conn.execute(
-            "SELECT COUNT(*) FROM automod_strikes WHERE user_id = ? AND at >= ? AND voided_at IS NULL AND minutes = ?",
-            (user_id, since, minutes)).fetchone()[0]
+            "SELECT COUNT(*) FROM automod_strikes WHERE user_id = ? AND at >= ? AND voided_at IS NULL AND minutes = ? AND sport = ?",
+            (user_id, since, minutes, sport)).fetchone()[0]
 
 
-def add_strike(user_id: str, flag_id: int, minutes: int):
+def add_strike(user_id: str, flag_id: int, minutes: int, sport: str):
     with sqlite3.connect(DB_PATH) as conn:
         _init_automod_strikes(conn)
-        conn.execute("INSERT INTO automod_strikes (user_id, flag_id, minutes, at) VALUES (?, ?, ?, ?)",
-                     (user_id, flag_id, minutes, datetime.utcnow().isoformat()))
+        conn.execute("INSERT INTO automod_strikes (user_id, flag_id, minutes, at, sport) VALUES (?, ?, ?, ?, ?)",
+                     (user_id, flag_id, minutes, datetime.utcnow().isoformat(), sport))
         conn.commit()
 
 
