@@ -1559,3 +1559,45 @@ def ticket_update(channel_id, **fields):
             conn.execute("UPDATE support_tickets SET cost = cost + ? WHERE channel_id = ?",
                          (float(fields["add_cost"]), str(channel_id)))
         conn.commit()
+
+
+def _init_ticket_usage(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS ticket_usage (
+            day       TEXT,
+            opener_id TEXT,
+            calls     INTEGER DEFAULT 0,
+            cost      REAL DEFAULT 0,
+            PRIMARY KEY (day, opener_id)
+        )
+    """)
+
+
+def ticket_record_usage(opener_id, cost: float) -> float:
+    """Record one assistant call for this member; return month-to-date assistant spend (UTC)."""
+    now = datetime.utcnow()
+    with sqlite3.connect(DB_PATH) as conn:
+        _init_ticket_usage(conn)
+        conn.execute(
+            "INSERT INTO ticket_usage (day, opener_id, calls, cost) VALUES (?, ?, 1, ?) "
+            "ON CONFLICT(day, opener_id) DO UPDATE SET calls = calls + 1, cost = cost + excluded.cost",
+            (now.strftime("%Y-%m-%d"), str(opener_id), float(cost)),
+        )
+        conn.commit()
+        return conn.execute("SELECT COALESCE(SUM(cost), 0) FROM ticket_usage WHERE day LIKE ?",
+                            (now.strftime("%Y-%m") + "%",)).fetchone()[0]
+
+
+def ticket_member_calls_today(opener_id) -> int:
+    with sqlite3.connect(DB_PATH) as conn:
+        _init_ticket_usage(conn)
+        r = conn.execute("SELECT calls FROM ticket_usage WHERE day = ? AND opener_id = ?",
+                         (datetime.utcnow().strftime("%Y-%m-%d"), str(opener_id))).fetchone()
+        return r[0] if r else 0
+
+
+def ticket_month_cost() -> float:
+    with sqlite3.connect(DB_PATH) as conn:
+        _init_ticket_usage(conn)
+        return conn.execute("SELECT COALESCE(SUM(cost), 0) FROM ticket_usage WHERE day LIKE ?",
+                            (datetime.utcnow().strftime("%Y-%m") + "%",)).fetchone()[0]

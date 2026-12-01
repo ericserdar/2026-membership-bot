@@ -3832,6 +3832,36 @@ async def _ticket_on_message(message: discord.Message):
     _ticket_timers[ch.id] = asyncio.create_task(_ticket_respond_later(ch, message.author))
 
 
+def _ticket_budget_check(month_total: float):
+    budget = tickets.MONTHLY_BUDGET_USD
+    if budget <= 0:
+        return
+    if month_total >= budget:
+        level = "over"
+    elif month_total >= budget * tickets.BUDGET_WARN_PCT / 100:
+        level = "warn"
+    else:
+        return
+    if db.claim_automod_budget_alert("tickets:" + dt.now(timezone.utc).strftime("%Y-%m"), level):
+        asyncio.create_task(_ticket_budget_alert(level, month_total, budget))
+
+
+async def _ticket_budget_alert(level: str, spent: float, budget: float):
+    if level == "over":
+        head = f"🚨 **Support-ticket assistant hit its ${budget:.0f}/month budget**"
+        body = ("It now hands every ticket to staff without calling Claude, until the month resets. "
+                "To raise the cap, set `TICKETS_MONTHLY_BUDGET_USD` on Railway.")
+    else:
+        head = f"⚠️ **Support-ticket assistant has used {round(100 * spent / budget)}% of its ${budget:.0f}/month budget**"
+        body = f"Month-to-date: **${spent:.2f}**. Still answering. At ${budget:.0f} it switches to hand-off only."
+    await post_admin_log(f"{head}\n{body}")
+    try:
+        await send_report_email(f"CougConnect ticket assistant: {'over' if level == 'over' else 'nearing'} ${budget:.0f}/month",
+                                f"{head.replace('*', '')}\n\n{body.replace('*', '').replace('`', '')}\n")
+    except Exception as e:
+        log.error(f"tickets: budget alert email failed: {e}")
+
+
 TICKET_GREETING = (
     "Hey {mention} 👋 Thanks for reaching out! What can we help you with? Tell me what's going on and I'll "
     "answer right here.\n\nIf it's about getting into the Discord or verifying, include the **email you used "
@@ -3913,7 +3943,17 @@ async def _ticket_respond_later(ch, opener):
     if not transcript or transcript[-1][0] != "Member":
         return
 
-    result = await tickets.draft_reply(transcript, await _ticket_member_status(opener))
+    over_member = db.ticket_member_calls_today(row["opener_id"]) >= tickets.MEMBER_DAILY_MAX
+    over_budget = tickets.MONTHLY_BUDGET_USD > 0 and db.ticket_month_cost() >= tickets.MONTHLY_BUDGET_USD
+    if over_member or over_budget:
+        # No Claude call: hand straight to a person.
+        result = {**tickets.FALLBACK, "staff_note": (
+            f"Member hit the assistant's daily limit ({tickets.MEMBER_DAILY_MAX} answers/day)." if over_member
+            else f"Assistant is over its ${tickets.MONTHLY_BUDGET_USD:.0f}/month budget, so every ticket goes to staff.")}
+        log.warning(f"tickets: #{ch.name} capped ({'member daily' if over_member else 'monthly budget'}), handing off")
+    else:
+        result = await tickets.draft_reply(transcript, await _ticket_member_status(opener))
+        _ticket_budget_check(db.ticket_record_usage(row["opener_id"], result.get("cost", 0.0)))
     db.ticket_update(ch.id, add_cost=result.get("cost", 0.0))
     handoff = result["action"] == "handoff"
     emails = tickets.find_emails("\n".join(member_text))

@@ -43,6 +43,10 @@ MAX_REPLIES = int(os.getenv("TICKETS_MAX_REPLIES", "4"))
 # Members often send 2–3 messages in a row ("my email is different" … "it's x@y.com").
 DEBOUNCE_S = float(os.getenv("TICKETS_DEBOUNCE_S", "15"))
 TIMEOUT_S = float(os.getenv("TICKETS_TIMEOUT_S", "45"))
+# Abuse/spend caps. Over either one, the assistant stops calling Claude and hands the ticket to staff.
+MEMBER_DAILY_MAX = int(os.getenv("TICKETS_MEMBER_DAILY_MAX", "6"))         # answers per member per UTC day, all tickets
+MONTHLY_BUDGET_USD = float(os.getenv("TICKETS_MONTHLY_BUDGET_USD", "10"))  # 0 = no cap
+BUDGET_WARN_PCT = float(os.getenv("TICKETS_BUDGET_WARN_PCT", "80"))
 
 _HERE = os.path.dirname(__file__)
 KB_PATH = os.path.join(_HERE, "support_kb.md")
