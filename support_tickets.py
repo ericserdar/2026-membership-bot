@@ -41,7 +41,7 @@ STAFF_CHANNEL_ID = int(os.getenv("TICKETS_STAFF_CHANNEL_ID", "0"))
 MODEL = os.getenv("TICKETS_MODEL", "claude-sonnet-5-5").strip()
 MAX_REPLIES = int(os.getenv("TICKETS_MAX_REPLIES", "4"))
 # Members often send 2–3 messages in a row ("my email is different" … "it's x@y.com").
-DEBOUNCE_S = float(os.getenv("TICKETS_DEBOUNCE_S", "25"))
+DEBOUNCE_S = float(os.getenv("TICKETS_DEBOUNCE_S", "15"))
 TIMEOUT_S = float(os.getenv("TICKETS_TIMEOUT_S", "45"))
 
 _HERE = os.path.dirname(__file__)

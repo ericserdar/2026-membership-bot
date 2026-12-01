@@ -1523,6 +1523,10 @@ def _init_support_tickets(conn):
             cost         REAL DEFAULT 0
         )
     """)
+    try:
+        conn.execute("ALTER TABLE support_tickets ADD COLUMN greeted INTEGER DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass  # already there
 
 
 def ticket_get(channel_id) -> dict | None:
@@ -1545,7 +1549,7 @@ def ticket_open(channel_id, name: str, opener_id=None):
 
 
 def ticket_update(channel_id, **fields):
-    allowed = {"bot_replies", "staff_joined", "handed_off"}
+    allowed = {"bot_replies", "staff_joined", "handed_off", "greeted"}
     sets = {k: v for k, v in fields.items() if k in allowed}
     with sqlite3.connect(DB_PATH) as conn:
         _init_support_tickets(conn)

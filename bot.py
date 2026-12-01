@@ -3805,9 +3805,11 @@ async def _ticket_on_message(message: discord.Message):
     if message.author.id == bot.user.id:
         return
     row = db.ticket_get(ch.id)
-    if message.author.bot:  # Ticket Tool's welcome: remember who opened it
+    if message.author.bot:  # Ticket Tool's welcome: remember who opened it, then greet them
         if message.mentions and not (row and row.get("opener_id")):
             db.ticket_open(ch.id, ch.name, message.mentions[0].id)
+        if message.mentions:
+            await _ticket_greet(ch, message.mentions[0])
         return
     if not (row and row.get("opener_id")):
         db.ticket_open(ch.id, ch.name, await _ticket_find_opener(ch))
@@ -3828,6 +3830,31 @@ async def _ticket_on_message(message: discord.Message):
     if t:
         t.cancel()
     _ticket_timers[ch.id] = asyncio.create_task(_ticket_respond_later(ch, message.author))
+
+
+TICKET_GREETING = (
+    "Hey {mention} 👋 Thanks for reaching out! What can we help you with? Tell me what's going on and I'll "
+    "answer right here.\n\nIf it's about getting into the Discord or verifying, include the **email you used "
+    "at checkout** on cougconnect.com."
+)
+
+
+async def _ticket_greet(ch, opener):
+    """Greet the member the moment Ticket Tool opens the ticket (live mode, members only, once)."""
+    if not tickets.LIVE:
+        return
+    row = db.ticket_get(ch.id)
+    if not row or row.get("greeted") or row.get("staff_joined"):
+        return
+    member = ch.guild.get_member(opener.id) if getattr(ch, "guild", None) else None
+    if member is None or _ticket_is_staff(member, ch):
+        return  # staff opening a ticket as a group chat: stay out
+    db.ticket_update(ch.id, greeted=1)
+    try:
+        await ch.send(TICKET_GREETING.format(mention=member.mention),
+                      allowed_mentions=discord.AllowedMentions(users=[member]))
+    except (discord.Forbidden, discord.HTTPException) as e:
+        log.error(f"tickets: couldn't greet in #{ch.name}: {e}")
 
 
 async def _ticket_member_status(opener: discord.abc.User) -> str:
