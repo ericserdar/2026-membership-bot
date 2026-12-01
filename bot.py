@@ -41,6 +41,7 @@ import database as db
 import gameday
 import mailchimp
 import memberpress as mp
+import support_tickets as tickets
 import ses_mail
 import s3_backup
 import sponsor_watch
@@ -290,6 +291,7 @@ class CougConnectBot(commands.Bot):
         self.add_view(AutoModShadowView())
         self.add_view(AutoModTimeoutView())
         self.add_view(JerseyFormView())
+        self.add_view(TicketLinkView())
         await self.tree.sync()
         log.info("Slash commands synced.")
         self.cleanup_tokens_task.start()
@@ -3641,7 +3643,17 @@ async def on_message(message: discord.Message):
     elif _automod_applies(message):
         # Background task: the classifier call must never delay command handling.
         asyncio.create_task(_automod_check(message))
+    elif tickets.ENABLED and message.guild and message.guild.id == GUILD_ID and tickets.is_ticket_channel(message.channel):
+        asyncio.create_task(_ticket_on_message(message))
     await bot.process_commands(message)
+
+
+@bot.event
+async def on_guild_channel_create(channel):
+    """Ticket Tool just opened a ticket: start tracking it (the opener is filled in from its welcome message)."""
+    if tickets.ENABLED and channel.guild.id == GUILD_ID and tickets.is_ticket_channel(channel):
+        db.ticket_open(channel.id, channel.name)
+        log.info(f"tickets: watching new ticket #{channel.name}")
 
 
 @bot.event
@@ -3731,15 +3743,11 @@ async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
 
 # ── Slash commands ─────────────────────────────────────────────────────────────
 
-@bot.tree.command(name="link-member", description="Manually link a Discord user to their CougConnect account")
-@app_commands.describe(user="Discord member to link", email="Their CougConnect email address")
-@app_commands.default_permissions(manage_roles=True)
-async def link_member(interaction: discord.Interaction, user: discord.Member, email: str):
-    await interaction.response.defer(ephemeral=True)
+async def _link_member_core(user: discord.Member, email: str) -> tuple[bool, str, str | None]:
+    """Link a Discord member to a MemberPress account by email. Returns (ok, staff message, tier)."""
     mp_member = await mp.get_member_by_email(email)
     if not mp_member:
-        await interaction.followup.send(f"❌ No MemberPress account found for `{email}`.", ephemeral=True)
-        return
+        return False, f"❌ No MemberPress account found for `{email}`.", None
 
     mp_id = mp_member.get("id")
     active_ids = mp.active_ids_from_member_object(mp_member)
@@ -3748,13 +3756,9 @@ async def link_member(interaction: discord.Interaction, user: discord.Member, em
         # before trusting it — a flaky by-id lookup must not fabricate an unsubscribe.
         confirm_tier, _ = await mp.resolve_tier_or_none(mp_id, email)
         if confirm_tier is None:
-            await interaction.followup.send(
-                f"⚠️ Found `{email}` but couldn't confirm their membership status right now "
-                "(MemberPress API error). **No role assigned.** Try `/link-member` again in a minute.",
-                ephemeral=True,
-            )
             log.warning(f"link-member: {email} found by email but status unconfirmable — aborting to avoid false downgrade")
-            return
+            return False, (f"⚠️ Found `{email}` but couldn't confirm their membership status right now "
+                           "(MemberPress API error). **No role assigned.** Try again in a minute."), None
         tier = confirm_tier
     else:
         tier = mp.resolve_tier(active_ids)
@@ -3766,17 +3770,217 @@ async def link_member(interaction: discord.Interaction, user: discord.Member, em
     db.mark_unlinked_verified(mp_id)
     success = await assign_role(user.id, tier)
     asyncio.create_task(wp_link.push_link(email, user.id, user.display_name))
-
     if success:
-        await interaction.followup.send(
-            f"✅ Linked **{user.display_name}** to `{email}` — assigned **{tier_label(tier)}** role.",
-            ephemeral=True,
-        )
+        return True, f"✅ Linked **{user.display_name}** to `{email}` — assigned **{tier_label(tier)}** role.", tier
+    return False, "⚠️ Saved link but couldn't assign role — check role IDs in config.", tier
+
+
+# ── Support tickets: answer members in Ticket Tool channels (support_tickets.py) ──
+
+_ticket_timers: dict[int, asyncio.Task] = {}
+TICKET_LINK_FOOTER = "ticket-link"
+
+
+def _ticket_staff_channel():
+    return bot.get_channel(tickets.STAFF_CHANNEL_ID or ADMIN_LOG_CHANNEL_ID)
+
+
+def _ticket_is_staff(user, channel) -> bool:
+    return isinstance(user, discord.Member) and channel.permissions_for(user).manage_messages
+
+
+async def _ticket_find_opener(channel) -> int | None:
+    """Ticket Tool's welcome message @mentions the member who opened the ticket."""
+    try:
+        async for m in channel.history(limit=10, oldest_first=True):
+            if m.author.bot and m.author.id != bot.user.id and m.mentions:
+                return m.mentions[0].id
+    except (discord.Forbidden, discord.HTTPException):
+        pass
+    return None
+
+
+async def _ticket_on_message(message: discord.Message):
+    ch = message.channel
+    if message.author.id == bot.user.id:
+        return
+    row = db.ticket_get(ch.id)
+    if message.author.bot:  # Ticket Tool's welcome: remember who opened it
+        if message.mentions and not (row and row.get("opener_id")):
+            db.ticket_open(ch.id, ch.name, message.mentions[0].id)
+        return
+    if not (row and row.get("opener_id")):
+        db.ticket_open(ch.id, ch.name, await _ticket_find_opener(ch))
+        row = db.ticket_get(ch.id)
+    if _ticket_is_staff(message.author, ch):
+        # A person is on it: the assistant steps out of this ticket for good.
+        if not row["staff_joined"]:
+            db.ticket_update(ch.id, staff_joined=1)
+            t = _ticket_timers.pop(ch.id, None)
+            if t:
+                t.cancel()
+        return
+    if not row.get("opener_id") or str(message.author.id) != row["opener_id"]:
+        return
+    if row["staff_joined"] or row["handed_off"] or row["bot_replies"] >= tickets.MAX_REPLIES:
+        return
+    t = _ticket_timers.pop(ch.id, None)
+    if t:
+        t.cancel()
+    _ticket_timers[ch.id] = asyncio.create_task(_ticket_respond_later(ch, message.author))
+
+
+async def _ticket_member_status(opener: discord.abc.User) -> str:
+    rec = db.get_member_by_discord(str(opener.id))
+    if rec:
+        return (f"This Discord account IS linked to a CougConnect membership; the bot's records say tier "
+                f"'{tier_label(rec['tier'])}'. If they say they renewed/upgraded and the role is wrong, Re-sync My Role is the fix.")
+    return "This Discord account is NOT linked to a CougConnect membership yet (not verified)."
+
+
+async def _ticket_email_lookup(email: str) -> tuple[str, bool]:
+    """Read-only MemberPress check for the staff card. Returns (summary, has_active_membership)."""
+    try:
+        m = await mp.get_member_by_email(email)
+    except Exception as e:
+        return f"MemberPress lookup failed ({e!r})", False
+    if not m:
+        return "No CougConnect account with this email", False
+    active = mp.active_ids_from_member_object(m)
+    if not active:
+        return f"Account found (MP #{m.get('id')}), **no active membership**", False
+    return f"Active **{tier_label(mp.resolve_tier(active))}** membership (MP #{m.get('id')})", True
+
+
+async def _ticket_respond_later(ch, opener):
+    try:
+        await asyncio.sleep(tickets.DEBOUNCE_S)
+    except asyncio.CancelledError:
+        return
+    _ticket_timers.pop(ch.id, None)
+    row = db.ticket_get(ch.id)
+    if not row or row["staff_joined"] or row["handed_off"] or row["bot_replies"] >= tickets.MAX_REPLIES:
+        return
+    try:
+        history = [m async for m in ch.history(limit=40, oldest_first=True)]
+    except (discord.Forbidden, discord.HTTPException) as e:
+        log.warning(f"tickets: can't read #{ch.name}: {e}")
+        return
+    transcript, member_text = [], []
+    for m in history:
+        if m.author.id == bot.user.id:
+            who = "CougConnect assistant"
+        elif m.author.bot:
+            continue  # Ticket Tool boilerplate
+        elif str(m.author.id) == row["opener_id"]:
+            who = "Member"
+        else:
+            who = "Staff" if _ticket_is_staff(m.author, ch) else "Other"
+        text = m.content or ""
+        if m.attachments:
+            text += f" [attached {len(m.attachments)} file(s)/screenshot(s) — you can't see them]"
+        if text.strip():
+            transcript.append((who, text))
+            if who == "Member":
+                member_text.append(m.content or "")
+    if not transcript or transcript[-1][0] != "Member":
+        return
+
+    result = await tickets.draft_reply(transcript, await _ticket_member_status(opener))
+    db.ticket_update(ch.id, add_cost=result.get("cost", 0.0))
+    handoff = result["action"] == "handoff"
+    emails = tickets.find_emails("\n".join(member_text))
+    staff_ch = _ticket_staff_channel()
+
+    if tickets.LIVE:
+        try:
+            await ch.send(result["reply"], allowed_mentions=discord.AllowedMentions.none())
+        except (discord.Forbidden, discord.HTTPException) as e:
+            log.error(f"tickets: couldn't post in #{ch.name}: {e}")
+            return
+        db.ticket_update(ch.id, bot_replies=row["bot_replies"] + 1, handed_off=1 if handoff else 0)
     else:
-        await interaction.followup.send(
-            "⚠️ Saved link but couldn't assign role — check role IDs in config.",
-            ephemeral=True,
-        )
+        db.ticket_update(ch.id, bot_replies=row["bot_replies"] + 1, handed_off=1 if handoff else 0)
+
+    if not staff_ch:
+        return
+    color = discord.Color.orange() if handoff else discord.Color.green()
+    if tickets.LIVE:
+        title = f"🙋 Ticket needs a person: #{ch.name}" if handoff else f"🤖 Answered ticket #{ch.name}"
+    else:
+        title = f"[SHADOW] #{ch.name}: would {'hand off' if handoff else 'answer'}"
+    embed = discord.Embed(title=title, url=ch.jump_url, color=color)
+    embed.add_field(name="Member asked", value=("\n".join(member_text)[-900:] or "—"), inline=False)
+    embed.add_field(name="Assistant reply" + ("" if tickets.LIVE else " (NOT sent)"),
+                    value=result["reply"][:1000], inline=False)
+    if result.get("staff_note"):
+        embed.add_field(name="Note", value=result["staff_note"][:500], inline=False)
+    embed.set_footer(text=f"{result.get('topic')} · {tickets.MODEL} · ${result.get('cost', 0):.3f}")
+    # Only shout for hand-offs in live mode; answered tickets and shadow drafts are quiet.
+    await staff_ch.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+    # Verification with an email: give staff a one-tap link instead of typing /link-member.
+    if emails and result.get("topic") == "verification" and not db.get_member_by_discord(str(opener.id)):
+        email = emails[-1]
+        summary, active = await _ticket_email_lookup(email)
+        card = discord.Embed(title=f"🔗 Link this member? #{ch.name}", url=ch.jump_url,
+                             color=discord.Color.blue() if active else discord.Color.dark_grey())
+        card.add_field(name="Discord", value=f"<@{opener.id}>", inline=True)
+        card.add_field(name="Email they gave", value=f"`{email}`", inline=True)
+        card.add_field(name="MemberPress", value=summary, inline=False)
+        card.set_footer(text=f"{TICKET_LINK_FOOTER}|{opener.id}|{email}|{ch.id}")
+        await staff_ch.send(embed=card, view=TicketLinkView() if active else None,
+                            allowed_mentions=discord.AllowedMentions.none())
+
+
+class TicketLinkView(discord.ui.View):
+    """Staff button on the 'Link this member?' card. Same work as /link-member."""
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Link them", style=discord.ButtonStyle.success, emoji="🔗", custom_id="ticket_link_member")
+    async def link(self, interaction: discord.Interaction, button: discord.ui.Button):
+        perms = getattr(interaction.user, "guild_permissions", None)
+        if not (perms and perms.manage_roles):
+            await interaction.response.send_message("Staff only.", ephemeral=True)
+            return
+        try:
+            tag, uid, email, chan_id = interaction.message.embeds[0].footer.text.split("|")
+            assert tag == TICKET_LINK_FOOTER
+        except Exception:
+            await interaction.response.send_message("Couldn't read this card.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        guild = get_guild()
+        member = guild.get_member(int(uid)) if guild else None
+        if not member:
+            await interaction.followup.send("That member isn't in the server anymore.", ephemeral=True)
+            return
+        ok, msg, tier = await _link_member_core(member, email)
+        await interaction.followup.send(msg, ephemeral=True)
+        if not ok:
+            return
+        try:
+            await interaction.message.edit(view=None, content=f"✅ Linked by {interaction.user.mention}")
+        except discord.HTTPException:
+            pass
+        ticket_ch = bot.get_channel(int(chan_id))
+        if ticket_ch:
+            try:
+                await ticket_ch.send(
+                    f"<@{uid}> you're all set! Your Discord is now linked to your CougConnect membership "
+                    f"and you have the **{tier_label(tier)}** role. Your channels should show up now.")
+            except discord.HTTPException:
+                pass
+
+
+@bot.tree.command(name="link-member", description="Manually link a Discord user to their CougConnect account")
+@app_commands.describe(user="Discord member to link", email="Their CougConnect email address")
+@app_commands.default_permissions(manage_roles=True)
+async def link_member(interaction: discord.Interaction, user: discord.Member, email: str):
+    await interaction.response.defer(ephemeral=True)
+    _, msg, _ = await _link_member_core(user, email)
+    await interaction.followup.send(msg, ephemeral=True)
 
 
 @bot.tree.command(name="send-jersey-form", description="Giveaway: DM a member a form to pick a jersey — adds an extra one to the site's jersey queue")

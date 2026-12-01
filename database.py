@@ -1506,3 +1506,52 @@ def finish_sponsor_pin(message_id: str):
         _init_sponsor_pins(conn)
         conn.execute("UPDATE sponsor_pins SET done_at = ? WHERE message_id = ?", (datetime.utcnow().isoformat(), message_id))
         conn.commit()
+
+
+# ── Support tickets (Ticket Tool channels the assistant watches) ─────────────
+
+def _init_support_tickets(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS support_tickets (
+            channel_id   TEXT PRIMARY KEY,
+            name         TEXT,
+            opener_id    TEXT,
+            opened_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            bot_replies  INTEGER DEFAULT 0,
+            staff_joined INTEGER DEFAULT 0,
+            handed_off   INTEGER DEFAULT 0,
+            cost         REAL DEFAULT 0
+        )
+    """)
+
+
+def ticket_get(channel_id) -> dict | None:
+    with sqlite3.connect(DB_PATH) as conn:
+        _init_support_tickets(conn)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM support_tickets WHERE channel_id = ?", (str(channel_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def ticket_open(channel_id, name: str, opener_id=None):
+    """Create the row if missing; fill opener_id once known (never overwrite it)."""
+    with sqlite3.connect(DB_PATH) as conn:
+        _init_support_tickets(conn)
+        conn.execute("INSERT OR IGNORE INTO support_tickets (channel_id, name) VALUES (?, ?)", (str(channel_id), name))
+        if opener_id:
+            conn.execute("UPDATE support_tickets SET opener_id = ? WHERE channel_id = ? AND opener_id IS NULL",
+                         (str(opener_id), str(channel_id)))
+        conn.commit()
+
+
+def ticket_update(channel_id, **fields):
+    allowed = {"bot_replies", "staff_joined", "handed_off"}
+    sets = {k: v for k, v in fields.items() if k in allowed}
+    with sqlite3.connect(DB_PATH) as conn:
+        _init_support_tickets(conn)
+        for k, v in sets.items():
+            conn.execute(f"UPDATE support_tickets SET {k} = ? WHERE channel_id = ?", (v, str(channel_id)))
+        if "add_cost" in fields:
+            conn.execute("UPDATE support_tickets SET cost = cost + ? WHERE channel_id = ?",
+                         (float(fields["add_cost"]), str(channel_id)))
+        conn.commit()
