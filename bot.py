@@ -4547,6 +4547,33 @@ async def profile(interaction: discord.Interaction, user: discord.Member):
     await interaction.followup.send(embed=embed, ephemeral=True)
 
 
+VENMO_HANDLE = os.getenv("VENMO_HANDLE", "cougconnect")
+
+
+@bot.tree.command(name="donate", description="Support CougConnect with a donation on Venmo")
+@app_commands.describe(amount="Optional: pre-fill an amount in dollars (you can change it in Venmo)")
+async def donate(interaction: discord.Interaction, amount: app_commands.Range[float, 1, 10000] | None = None):
+    from urllib.parse import urlencode as _ue
+    params = {"txn": "pay", "recipients": VENMO_HANDLE, "note": "Donation to CougConnect"}
+    if amount:
+        params["amount"] = f"{amount:.2f}".rstrip("0").rstrip(".")
+    url = "https://venmo.com/?" + _ue(params)
+    embed = discord.Embed(
+        title="💙 Support CougConnect",
+        description=(
+            "Thank you! Every bit helps us pay athletes and keep the content coming.\n\n"
+            f"Tap the button to send a donation to **@{VENMO_HANDLE}** on Venmo"
+            + (f" (**${params['amount']}** filled in, change it if you like)." if amount else ", then enter any amount.")
+            + f"\n\nButton not opening Venmo? Use https://venmo.com/u/{VENMO_HANDLE}"
+        ),
+        color=discord.Color.blue(),
+    )
+    embed.set_footer(text="CougConnect LLC isn't a nonprofit, so donations aren't tax-deductible.")
+    view = discord.ui.View()
+    view.add_item(discord.ui.Button(label="Donate on Venmo", url=url, style=discord.ButtonStyle.link, emoji="💸"))
+    await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+
+
 @bot.tree.command(name="faq", description="View CougConnect FAQs")
 @app_commands.describe(number="Optional: enter a question number to see just that answer")
 async def faq(interaction: discord.Interaction, number: int | None = None):
