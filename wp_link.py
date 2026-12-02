@@ -126,3 +126,26 @@ async def jersey_claim(discord_id: int | str, email: str = "", check: bool = Fal
     except Exception as e:
         log.error(f"jersey-claim call failed for {discord_id}: {e}")
         return 0, {}
+
+
+async def platinum_members() -> list[str] | None:
+    """Discord ids of members holding Platinum right now (mu-plugin cc-platinum.php feed).
+    None = couldn't tell (never treat as 'nobody'). Cache-busted: the WP.com edge once cached this route."""
+    if not configured():
+        return None
+    root = BASE.rsplit("/ccsb/v1", 1)[0]
+    import time as _t
+    try:
+        async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+            async with session.get(f"{root}/cc/v1/platinum-members", params={"t": str(int(_t.time()))},
+                                   headers={"X-CCSB-Key": KEY, "Cache-Control": "no-cache"}) as resp:
+                if resp.status != 200:
+                    log.warning(f"platinum feed: HTTP {resp.status}")
+                    return None
+                body = await resp.json(content_type=None)
+    except Exception as e:
+        log.warning(f"platinum feed failed: {e}")
+        return None
+    if not isinstance(body, dict) or not isinstance(body.get("members"), list):
+        return None
+    return [str(m.get("discord_id")) for m in body["members"] if m.get("discord_id")]

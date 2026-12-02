@@ -187,6 +187,10 @@ SILVER_ACCESS_ROLE_ID = int(os.getenv("DISCORD_ROLE_SILVER_ACCESS_ID", "0"))
 # years three and four on the loyalty clock. Its own role ("Gold Lounge", not
 # hoisted), never the Gold Subscriber tier role.
 GOLD_LOUNGE_ROLE_ID = int(os.getenv("DISCORD_ROLE_GOLD_LOUNGE_ID", "1552902180405772308"))
+# Platinum ($500/mo, MemberPress 35396) resolves as Gold everywhere (MEMBERPRESS_TIER_GOLD_IDS includes it),
+# so it gets the Gold role and every Gold/Silver channel. On top of that, platinum_role_task keeps this
+# cosmetic+access role (gradient, 💎, above Gold, mirrors Gold's channel overwrites) in step with WordPress.
+PLATINUM_ROLE_ID = int(os.getenv("DISCORD_ROLE_PLATINUM_ID", "0"))
 ONBOARDING_DRY_RUN = _flag("ONBOARDING_DRY_RUN")   # log/admin-log "would DM …" and send nothing
 ONBOARDING_DM_DAILY_CAP = int(os.getenv("ONBOARDING_DM_DAILY_CAP", "50"))
 UNVERIFIED_NUDGE_HOURS = (24, 72)   # hours after joining without verifying → nudge 1, nudge 2
@@ -295,6 +299,8 @@ class CougConnectBot(commands.Bot):
         await self.tree.sync()
         log.info("Slash commands synced.")
         self.cleanup_tokens_task.start()
+        if PLATINUM_ROLE_ID:
+            self.platinum_role_task.start()
         self.sync_all_members_task.start()
         self.daily_report_task.start()
         self.backup_db_task.start()
@@ -381,6 +387,41 @@ class CougConnectBot(commands.Bot):
         )
         embed.set_footer(text="CougConnect — Insider BYU Athletics Coverage")
         await self._upsert_button_embed(UNSUBSCRIBED_CHANNEL_ID, embed, ReSyncView(), "unsubscribed")
+
+    @tasks.loop(minutes=5)
+    async def platinum_role_task(self):
+        """Give the Platinum role to everyone holding Platinum in WordPress, and take it from anyone who doesn't.
+        Feed failure = do nothing (never strip on an unknown)."""
+        guild = self.get_guild(GUILD_ID)
+        role = guild.get_role(PLATINUM_ROLE_ID) if guild else None
+        if not role:
+            return
+        want = await wp_link.platinum_members()
+        if want is None:
+            return
+        want = {int(x) for x in want if str(x).isdigit()}
+        changes = []
+        for uid in want:
+            m = guild.get_member(uid)
+            if m is None:
+                try:
+                    m = await guild.fetch_member(uid)
+                except (discord.NotFound, discord.HTTPException):
+                    continue
+            if role not in m.roles:
+                await m.add_roles(role, reason="Platinum member (WordPress)")
+                changes.append(f"➕ {m.mention}")
+        for m in list(role.members):
+            if m.id not in want:
+                await m.remove_roles(role, reason="No longer Platinum (WordPress)")
+                changes.append(f"➖ {m.mention}")
+        if changes:
+            log.info(f"platinum role sync: {len(changes)} change(s)")
+            await post_admin_log("💎 **Platinum role sync:** " + ", ".join(changes))
+
+    @platinum_role_task.before_loop
+    async def _platinum_wait(self):
+        await self.wait_until_ready()
 
     @tasks.loop(hours=1)
     async def cleanup_tokens_task(self):
