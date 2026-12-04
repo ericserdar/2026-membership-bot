@@ -5507,6 +5507,64 @@ def _parse_connect_token(token: str) -> dict | None:
     return {"email": email, "uid": int(payload.get("uid") or 0)}
 
 
+def _parse_access_token(token: str) -> dict | None:
+    """Validate a site-minted access-sync token (same format and secret as Connect).
+
+    Payload: {"purpose": "access", "kind": "silver"|"gold", "discord_id", "until": "Y-m-d", "exp"}.
+    """
+    if not BOT_VERIFY_SECRET or "." not in token:
+        return None
+    encoded, sig = token.rsplit(".", 1)
+    expected = hmac.new(BOT_VERIFY_SECRET.encode(), encoded.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        return None
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or payload.get("purpose") != "access":
+        return None
+    if int(payload.get("exp") or 0) < int(dt.now(timezone.utc).timestamp()):
+        return None
+    kind = payload.get("kind")
+    discord_id = str(payload.get("discord_id") or "")
+    until = str(payload.get("until") or "")
+    if kind not in ("silver", "gold") or not discord_id.isdigit() or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
+        return None
+    return {"kind": kind, "discord_id": discord_id, "until": until}
+
+
+async def handle_access_sync(request: web.Request) -> web.Response:
+    """Site → bot: a member just started a Silver/Gold month on the website.
+
+    Adds the access role now instead of at the next daily sync. Add-only: an
+    open window is the only thing this can act on, and the daily reconcile
+    still owns removals.
+    """
+    try:
+        data = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+    payload = _parse_access_token(str((data or {}).get("t") or ""))
+    if not payload:
+        return web.json_response({"error": "Invalid token"}, status=403)
+    today = dt.now(timezone.utc).strftime("%Y-%m-%d")
+    if payload["until"] < today:
+        return web.json_response({"status": "ignored — window already ended"})
+    field = "gold_access_until" if payload["kind"] == "gold" else "silver_access_until"
+    target = [(payload["discord_id"], {field: payload["until"], "active": True})]
+    try:
+        if payload["kind"] == "gold":
+            await bot.sync_gold_lounge(target)
+        else:
+            await bot.sync_silver_access(target)
+    except Exception as e:
+        log.error(f"access-sync {payload['kind']} failed for {payload['discord_id']}: {e}")
+        return web.json_response({"error": "sync failed"}, status=500)
+    log.info(f"access-sync: {payload['kind']} role for {payload['discord_id']} until {payload['until']}")
+    return web.json_response({"status": "ok"})
+
+
 def _connect_expired_page() -> web.Response:
     return _page("Link expired", f"""
         <h1>⏰ This link has expired</h1>
@@ -5867,6 +5925,7 @@ async def start_web_server():
     app.router.add_post("/webhook", handle_legacy_webhook)
     app.router.add_get("/news.json", aggregator.handle_news_json)
     app.router.add_get("/connect", handle_connect)
+    app.router.add_post("/access-sync", handle_access_sync)
     app.router.add_get(CONNECT_REDIRECT_PATH, handle_connect_callback)
     if WEBHOOK_URL_TOKEN:
         app.router.add_post(f"/webhook/{WEBHOOK_URL_TOKEN}", handle_webhook)
