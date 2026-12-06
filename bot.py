@@ -372,7 +372,9 @@ class CougConnectBot(commands.Bot):
             description=(
                 "Click the button below to link your CougConnect subscription to Discord.\n\n"
                 "Use the **email you subscribed with** — your role is assigned automatically "
-                "based on your membership tier, and you'll get a DM with a channel guide once you're in."
+                "based on your membership tier, and you'll get a DM with a channel guide once you're in.\n\n"
+                "**Already verified and just upgraded or renewed?** Your role updates on its own within a few "
+                "minutes. If it hasn't, press **Verify Membership** again and it refreshes right away."
             ),
             color=discord.Color.blue(),
         )
