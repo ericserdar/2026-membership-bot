@@ -13,14 +13,14 @@ Edit this file to change what the bot knows. Anything not covered here gets hand
 ## Account and billing (self-serve at https://cougconnect.com/account/)
 - Cancel, or turn off auto-renewal: they are the same thing. Log in → Account → Subscriptions → the three dots on the right of the plan → Cancel. Nothing else is charged, and access stays on until the end of the period already paid for.
 - Restart: Account → Subscriptions → Update to re-enable. If the paid period already ended, buy again at https://cougconnect.com/become-a-subscriber/ using the same email and username.
-- Upgrade: pick the new plan at https://cougconnect.com/become-a-subscriber/ while logged in. Then re-sync the Discord role (below).
+- Upgrade: pick the new plan at https://cougconnect.com/become-a-subscriber/ while logged in. The Discord role updates by itself within a few minutes (below if it doesn't).
 - Update a card: Account → Subscriptions → Update.
 - Forgot password: use "Forgot password" on the login page at https://cougconnect.com/account/.
 
 ## Discord verification (the most common ticket)
 - Not verified yet / can't see channels: click **Verify Membership** in <#1360127337554772150> and enter the EXACT email used at checkout on cougconnect.com. The link it gives expires in 15 minutes.
 - "Email not found": it must be the checkout email (it's on the welcome email and on https://cougconnect.com/account/). If they just paid, wait two minutes and try again.
-- Already verified but just renewed, upgraded or resubscribed and the role is wrong: press **Re-sync My Role** in <#1360788474374000700>.
+- Already verified but just renewed, upgraded or resubscribed and the role is wrong: it usually fixes itself within a few minutes. If not, press **Verify Membership** in <#1360127337554772150>; for someone already verified it re-checks the membership and fixes the role on the spot. (Lapsed members can also use **Re-sync My Role** in <#1360788474374000700>.)
 - If they give an email and say it's different from before, or verification keeps failing: a team member links it by hand. Tell them that's happening; do not promise a time beyond "usually the same day".
 - Discord invite: https://discord.gg/tznDT2wSn6
 

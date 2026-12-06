@@ -2480,17 +2480,11 @@ class VerifyView(discord.ui.View):
             discord_id = str(interaction.user.id)
             existing = db.get_member_by_discord(discord_id)
             if existing:
-                embed = discord.Embed(
-                    title="Already Verified",
-                    description=(
-                        f"Your account is already linked to `{existing['mp_email']}` "
-                        f"with the **{tier_label(existing['tier'])}** role.\n\n"
-                        f"Just renewed or upgraded? Use **Re-sync My Role** in {ob_channel('unsubscribed')}. "
-                        f"Wrong email on file? Open a ticket in {ob_channel('support')}."
-                    ),
-                    color=tier_color(existing["tier"]),
-                )
-                await interaction.response.send_message(embed=embed, ephemeral=True)
+                # Already linked: re-check MemberPress and fix the role right here, so a member
+                # who just upgraded or renewed never has to find another channel.
+                await interaction.response.defer(ephemeral=True)
+                embed = await resync_member_role(discord_id, existing, reason="verify-button-resync")
+                await interaction.followup.send(embed=embed, ephemeral=True)
                 return
             token = db.create_token(discord_id)
             url = f"{BOT_PUBLIC_URL}/verify-page?token={token}&discord_id={discord_id}"
@@ -2512,6 +2506,47 @@ class VerifyView(discord.ui.View):
                 await interaction.response.send_message("Something went wrong. Please try again in a moment.", ephemeral=True)
             except Exception:
                 pass
+
+
+async def resync_member_role(discord_id: str, record: dict, reason: str) -> discord.Embed:
+    """Re-read MemberPress for a linked member and fix their tier role. Returns the reply embed."""
+    member_obj, active_ids = await mp.get_member_and_active_ids(record["mp_member_id"], record["mp_email"])
+    new_tier = mp.resolve_tier(active_ids)
+
+    if new_tier == "unsubscribed":
+        return discord.Embed(
+            title="No Active Subscription Found",
+            description=(
+                f"We checked your account (`{record['mp_email']}`) but couldn't find an active membership.\n\n"
+                "If you just subscribed or upgraded, it can take a few minutes. Try again shortly. "
+                "Still wrong after that? Open a ticket in " + ob_channel("support") + "."
+            ),
+            color=discord.Color.dark_grey(),
+        )
+
+    old_tier = record["tier"]
+    if new_tier != old_tier:
+        db.log_tier_change(discord_id, record["mp_email"], old_tier, new_tier, reason=reason)
+        db.upsert_member(discord_id, record["mp_member_id"], record["mp_email"], new_tier)
+    await assign_role(int(discord_id), new_tier)
+    apartment_slug = mp.get_apartment_slug(member_obj) if member_obj else None
+    await assign_apartment_role(int(discord_id), apartment_slug)
+    log.info(f"Resync ({reason}): discord_id={discord_id} {old_tier} → {new_tier}")
+
+    if new_tier != old_tier:
+        return discord.Embed(
+            title="✅ Role Updated!",
+            description=f"Your membership was confirmed and you now have the **{tier_label(new_tier)}** role.",
+            color=tier_color(new_tier),
+        )
+    return discord.Embed(
+        title="✅ You're all set",
+        description=(
+            f"Your account (`{record['mp_email']}`) is linked and your **{tier_label(new_tier)}** role is up to date.\n\n"
+            f"Wrong email on file? Open a ticket in {ob_channel('support')}."
+        ),
+        color=tier_color(new_tier),
+    )
 
 
 # ── Re-sync button (unsubscribed channel) ─────────────────────────────────────
@@ -2543,36 +2578,8 @@ class ReSyncView(discord.ui.View):
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
-        member_obj, active_ids = await mp.get_member_and_active_ids(record["mp_member_id"], record["mp_email"])
-        new_tier = mp.resolve_tier(active_ids)
-
-        if new_tier == "unsubscribed":
-            embed = discord.Embed(
-                title="No Active Subscription Found",
-                description=(
-                    f"We checked your account (`{record['mp_email']}`) but couldn't find an active membership.\n\n"
-                    "If you just subscribed, it may take a minute — please try again shortly. "
-                    "Otherwise, click **Upgrade Membership** above to subscribe."
-                ),
-                color=discord.Color.dark_grey(),
-            )
-            await interaction.followup.send(embed=embed, ephemeral=True)
-            return
-
-        old_tier = record["tier"]
-        db.log_tier_change(discord_id, record["mp_email"], old_tier, new_tier, reason="resync-button")
-        db.upsert_member(discord_id, record["mp_member_id"], record["mp_email"], new_tier)
-        await assign_role(int(discord_id), new_tier)
-        apartment_slug = mp.get_apartment_slug(member_obj) if member_obj else None
-        await assign_apartment_role(int(discord_id), apartment_slug)
-
-        embed = discord.Embed(
-            title="✅ Role Updated!",
-            description=f"Your membership was confirmed and you've been given the **{tier_label(new_tier)}** role. Welcome back!",
-            color=tier_color(new_tier),
-        )
+        embed = await resync_member_role(discord_id, record, reason="resync-button")
         await interaction.followup.send(embed=embed, ephemeral=True)
-        log.info(f"Resync button: discord_id={discord_id} {old_tier} → {new_tier}")
 
 
 # ── Message flagging (mods react 🚩 → log + delete) ───────────────────────────
@@ -3936,7 +3943,7 @@ async def _ticket_member_status(opener: discord.abc.User) -> str:
     rec = db.get_member_by_discord(str(opener.id))
     if rec:
         return (f"This Discord account IS linked to a CougConnect membership; the bot's records say tier "
-                f"'{tier_label(rec['tier'])}'. If they say they renewed/upgraded and the role is wrong, Re-sync My Role is the fix.")
+                f"'{tier_label(rec['tier'])}'. If they say they renewed/upgraded and the role is wrong, pressing Verify Membership in #verification re-checks and fixes it.")
     return "This Discord account is NOT linked to a CougConnect membership yet (not verified)."
 
 
