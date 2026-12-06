@@ -5780,6 +5780,61 @@ _recent_webhooks: dict[tuple[int, str], float] = {}
 REACTIVATE_RETRY_DELAYS = [15, 60, 300]
 
 
+# ── Upgrade notice (DM, email fallback) ──────────────────────────────────────
+
+UPGRADE_DM = """🎉 **Your {tier} upgrade went through!**
+You already have the {tier} role, so your new channels should be showing in the CougConnect server now.
+
+Don't see them? Go to {verification} and press **Verify Membership**. It re-checks your membership and fixes your role on the spot.
+
+Thanks for upgrading! 🏈"""
+UPGRADE_EMAIL_SUBJECT = "Your CougConnect {tier} upgrade is live"
+UPGRADE_EMAIL_BODY = """Hi {first},
+
+Your upgrade to {tier} went through, and you already have the {tier} role on Discord, so your new channels should be showing in the CougConnect server now.
+
+Don't see them? Go to the #verification channel and press Verify Membership. It re-checks your membership and fixes your role on the spot.
+
+Thanks for upgrading!
+CougConnect"""
+_upgrade_notified: dict[tuple[int, str], float] = {}
+
+
+def _is_upgrade(old_tier: str, new_tier: str) -> bool:
+    ladder = UPGRADE_LADDER
+    return old_tier in ladder and new_tier in ladder and ladder.index(new_tier) > ladder.index(old_tier)
+
+
+async def notify_upgrade(discord_id: int, email: str, tier: str, member_obj: dict | None) -> None:
+    """Tell a member their upgrade is live and how to fix it if channels don't show. Once per (member, tier) per day."""
+    now = asyncio.get_event_loop().time()
+    key = (discord_id, tier)
+    if now - _upgrade_notified.get(key, -1e9) < 86400:
+        return
+    _upgrade_notified[key] = now
+    label = tier_label(tier)
+    try:
+        user = await bot.fetch_user(discord_id)
+        await user.send(UPGRADE_DM.replace("{tier}", label).replace("{verification}", ob_channel("verification")))
+        log.info(f"Upgrade DM sent: discord_id={discord_id} tier={tier}")
+        await post_admin_log(f"⬆️ Upgrade: <@{discord_id}> is now **{label}** (DM sent)")
+        return
+    except Exception as e:
+        log.info(f"Upgrade DM failed for {discord_id} ({e}); trying email")
+    if not ses_mail.configured() or not email:
+        await post_admin_log(f"⬆️ Upgrade: <@{discord_id}> is now **{label}** (DMs closed, no email sent)")
+        return
+    first = ((member_obj or {}).get("first_name") or "").strip() or "there"
+    try:
+        await ses_mail.send_email(REPORT_EMAIL_FROM, "CougConnect", email,
+                                  UPGRADE_EMAIL_SUBJECT.replace("{tier}", label),
+                                  UPGRADE_EMAIL_BODY.replace("{tier}", label).replace("{first}", first))
+        await post_admin_log(f"⬆️ Upgrade: <@{discord_id}> is now **{label}** (DMs closed, emailed)")
+    except Exception as e:
+        log.error(f"Upgrade email failed for {discord_id}: {e}")
+        await post_admin_log(f"⬆️ Upgrade: <@{discord_id}> is now **{label}** (DM and email both failed)")
+
+
 async def process_webhook_event(event: str, mp_member_id: int, record: dict):
     """Apply a MemberPress webhook in the background (handler already returned 200)."""
     discord_id = int(record["discord_id"])
@@ -5851,12 +5906,19 @@ async def process_webhook_event(event: str, mp_member_id: int, record: dict):
                 f"Use `/sync-member` to retry manually."
             )
             return
+        # Re-read the stored tier: one upgrade fires 2-3 webhooks, each holding the
+        # record as it was before any of them ran. No await between this read and
+        # the upsert, so only the first task to get here sees the old tier.
+        fresh = db.get_member_by_discord(record["discord_id"])
+        prev_tier = fresh["tier"] if fresh else record["tier"]
         db.log_tier_change(record["discord_id"], record["mp_email"], record["tier"], tier, reason=f"webhook:{event}")
         db.upsert_member(record["discord_id"], mp_member_id, record["mp_email"], tier)
         await assign_role(discord_id, tier)
         apartment_slug = mp.get_apartment_slug(member_obj) if member_obj else None
         await assign_apartment_role(discord_id, apartment_slug)
         log.info(f"Re-activated discord_id={discord_id} as tier={tier} apartment={apartment_slug} via event={event}")
+        if _is_upgrade(prev_tier, tier):
+            await notify_upgrade(discord_id, record["mp_email"], tier, member_obj)
 
 
 async def handle_webhook(request: web.Request) -> web.Response:
