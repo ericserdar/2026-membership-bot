@@ -87,6 +87,10 @@ DISABLE_LEGACY_WEBHOOK = os.getenv("DISABLE_LEGACY_WEBHOOK", "") == "1"
 # through Amazon SES (ses_mail.py). From address must be on cougconnect.com.
 REPORT_EMAIL_FROM = os.getenv("REPORT_EMAIL_FROM", "admin@cougconnect.com")
 REPORT_EMAIL_TO = os.getenv("REPORT_EMAIL_TO", "eric@serdarconsulting.com")
+# Off by default (Eric, Dec 6 2026): the admin log already carries the unverified list,
+# and daily backups go to S3. Set either to "1" on Railway to bring the email back.
+EMAIL_UNVERIFIED_REPORT = os.getenv("EMAIL_UNVERIFIED_REPORT", "0") == "1"
+EMAIL_WEEKLY_BACKUP = os.getenv("EMAIL_WEEKLY_BACKUP", "0") == "1"
 
 ROLE_IDS = {
     "gold":         int(os.getenv("DISCORD_ROLE_GOLD_ID", "0")),
@@ -524,7 +528,7 @@ class CougConnectBot(commands.Bot):
         lines.extend(_onboarding_funnel_lines(verified_24h=len(new_links), never_in_discord=len(unlinked_lines)))
         await post_admin_log("\n".join(lines))
 
-        if unlinked_lines:
+        if unlinked_lines and EMAIL_UNVERIFIED_REPORT:
             body = (
                 "These members subscribed on the site but never verified in Discord — worth a nudge email.\n\n"
                 + "\n".join(line.replace("• ", "- ").replace("**", "").replace("`", "") for line in unlinked_lines)
@@ -581,7 +585,7 @@ class CougConnectBot(commands.Bot):
             else:
                 log.warning("DB backup not uploaded — BACKUP_S3_BUCKET not set.")
 
-            if now.weekday() == 6:  # loop fires daily; the email goes out Sundays only
+            if EMAIL_WEEKLY_BACKUP and now.weekday() == 6:  # loop fires daily; the email goes out Sundays only
                 sent = await send_report_email(
                     subject=f"CougConnect weekly database backup — {stamp}",
                     body_text=f"Attached is the weekly SQLite backup for {stamp}. "
